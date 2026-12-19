@@ -12,3 +12,8 @@
 # Disposable agent artifacts (2026-10-04 lesson).
 scratch/
 # END:agents-kit-base
+
+# Search Gateway runtime files
+/target/
+/cache.db*
+/.env

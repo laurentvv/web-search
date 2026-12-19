@@ -1,0 +1,80 @@
+use axum::{
+    Json,
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use serde::{Deserialize, Serialize};
+#[derive(Deserialize, Serialize, Debug)]
+pub struct SearchResult {
+    pub title: String,
+    pub url: String,
+    pub snippet: String,
+}
+#[derive(Deserialize, Serialize)]
+pub struct Search {
+    pub query: String,
+    pub provider: String,
+    pub cached: bool,
+    pub results: Vec<SearchResult>,
+}
+#[derive(Serialize)]
+pub struct Read {
+    pub url: String,
+    pub title: String,
+    pub cached: bool,
+    pub truncated: bool,
+    pub markdown: String,
+}
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("invalid request: {0}")]
+    Invalid(&'static str),
+    #[error("no provider configured for this mode")]
+    Missing,
+    #[error("upstream request failed")]
+    Remote,
+    #[error("upstream HTTP {0}")]
+    Status(StatusCode),
+    #[error("timeout")]
+    Timeout,
+    #[error("unsupported content type")]
+    Format,
+    #[error("document exceeds 4 MiB")]
+    Size,
+    #[error("database error")]
+    Db(#[from] rusqlite::Error),
+    #[error("serialization error")]
+    Json(#[from] serde_json::Error),
+    #[error("worker failed")]
+    Worker(#[from] tokio::task::JoinError),
+}
+impl From<reqwest::Error> for Error {
+    fn from(e: reqwest::Error) -> Self {
+        if e.is_timeout() {
+            Self::Timeout
+        } else if let Some(s) = e.status() {
+            Self::Status(s)
+        } else {
+            Self::Remote
+        }
+    }
+}
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        let code = match self {
+            Self::Invalid(_) => 400,
+            Self::Missing => 503,
+            Self::Timeout => 504,
+            Self::Size => 413,
+            Self::Format => 415,
+            Self::Remote | Self::Status(_) => 502,
+            _ => 500,
+        };
+        (
+            StatusCode::from_u16(code).expect("fixed status"),
+            Json(serde_json::json!({"error":self.to_string()})),
+        )
+            .into_response()
+    }
+}
+pub type Result<T> = std::result::Result<T, Error>;
