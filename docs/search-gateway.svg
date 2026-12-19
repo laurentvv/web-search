@@ -1,0 +1,49 @@
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" width="1280" height="360" viewBox="0 0 1280 360" role="img" aria-labelledby="title desc">
+  <title id="title">Search Gateway</title>
+  <desc id="desc">A magnifying glass over three layers of search results. Web, GitHub and crates.io through one local API.</desc>
+  <defs>
+    <linearGradient id="sky" x2="1" y2=".35">
+      <stop stop-color="#081222"/><stop offset="1" stop-color="#102447"/>
+    </linearGradient>
+    <radialGradient id="light">
+      <stop stop-color="#137692" stop-opacity=".6"/><stop offset="1" stop-color="#102447" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="glass" x2=".8" y2="1">
+      <stop stop-color="#9affeb"/><stop offset=".5" stop-color="#2ed9cd"/><stop offset="1" stop-color="#4c86fa"/>
+    </linearGradient>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.2" fill="#6ba6c8" opacity=".32"/>
+    </pattern>
+    <path id="layer" d="M-156 -6 L-12 -75 Q0 -81 12 -75 L156 -6 Q168 0 156 6 L12 75 Q0 81 -12 75 L-156 6 Q-168 0 -156 -6Z"/>
+  </defs>
+  <rect width="1280" height="360" rx="22" fill="url(#sky)"/>
+  <ellipse cx="985" cy="186" rx="360" ry="260" fill="url(#light)"/>
+  <rect x="686" y="12" width="570" height="336" fill="url(#dots)"/>
+  <g font-family="Segoe UI,Arial,sans-serif">
+    <text x="74" y="89" font-family="Consolas,monospace" font-size="19" font-weight="bold" letter-spacing="3.6" fill="#60edda">RUST  /  DUCKDB</text>
+    <text x="68" y="188" font-size="82" font-weight="700" letter-spacing="-3" fill="#f3f8ff">Search Gateway</text>
+    <text x="74" y="248" font-size="28" fill="#c1d5ed">Web, GitHub and crates.io in one local API</text>
+    <path stroke="#52ecd3" stroke-width="4" d="M76 293h74"/>
+  </g>
+  <g transform="translate(983 145)" stroke-width="2.5">
+    <g fill="none" stroke="#5288c4" opacity=".85">
+      <path d="M-118 63l-74 36h-65M115 69l70 34h52M-99 -23l-91 -44h-42M115 -28l80 -39h48"/>
+    </g>
+    <g fill="#ffc77e">
+      <circle cx="-257" cy="99" r="5"/><circle cx="237" cy="103" r="5"/>
+      <circle cx="-232" cy="-67" r="5"/><circle cx="243" cy="-67" r="5"/>
+    </g>
+    <use xlink:href="#layer" y="91" fill="#102557" stroke="#637fff"/>
+    <use xlink:href="#layer" y="62" fill="#134178" stroke="#50adff"/>
+    <use xlink:href="#layer" y="33" fill="#116176" stroke="#35c9cf"/>
+    <use xlink:href="#layer" y="4" fill="#123d57" stroke="#8efeea"/>
+    <g transform="translate(-8 -20) rotate(-8)" stroke-linecap="round">
+      <path d="M46 46l71 71" stroke="#061729" stroke-width="33"/>
+      <path d="M46 46l71 71" stroke="url(#glass)" stroke-width="22"/>
+      <circle r="71" fill="#0b2038" stroke="#091c30" stroke-width="22"/>
+      <circle r="71" fill="#103550" stroke="url(#glass)" stroke-width="13"/>
+      <path d="M-50 -23Q-42 -42 -20 -51" stroke="#c4fcff" stroke-width="5" fill="none"/>
+      <path d="M-30 -12h63M-30 7h45M-30 26h54" stroke="#87f6e5" stroke-width="7"/>
+    </g>
+  </g>
+</svg>

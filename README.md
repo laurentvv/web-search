@@ -1,72 +1,92 @@
+![Search Gateway — Rust and DuckDB](docs/search-gateway.svg)
+
 # Search Gateway
 
-Build with Rust 1.100.1 and native build tools (C++ compiler and CMake for embedded DuckDB, the legacy SQLite importer and TLS). Run the standalone executable from a writable directory. No Docker or external database required.
+Search the web, find GitHub repositories and look up Rust crates through one local HTTP API. Send a result URL to `/read` to get Markdown for a script, an AI agent or a research notebook.
+
+**Start without API keys.** DuckDuckGo handles web queries out of the box. GitHub and crates.io work anonymously. One Rust binary manages requests and caches responses in an embedded DuckDB database.
+
+[Quick start](#quick-start) · [API](#api) · [Providers](#providers-and-costs) · [Operations and testing](docs/operations.md)
+
+## Quick start
+
+Install Rust with rustup, a C++ compiler and CMake. The repository pins Rust 1.100.1. The first build compiles DuckDB and can take several minutes.
 
 ~~~bash
-cp .env.example .env  # first setup only
+git clone https://github.com/laurentvv/web-search.git
+cd web-search
+cp -n .env.example .env
 cargo run --release --locked
 ~~~
 
-The example selects port 8788 to avoid conflicts. Without configuration the service listens on 127.0.0.1:8787. Process variables override .env in the working directory. Keep this unauthenticated service on loopback.
+The example configuration binds to `127.0.0.1:8788`. Without a port setting the binary uses `8787`. Process variables override the working directory's `.env` file. Run one instance per writable cache directory.
+
+In another terminal, try a search and repeat it to see `cached` change to `true`.
 
 ~~~bash
-curl 'http://127.0.0.1:8788/health'
-curl 'http://127.0.0.1:8788/search?mode=github&q=tokio&limit=1'
-curl 'http://127.0.0.1:8788/search?mode=crates&q=axum'
-curl 'http://127.0.0.1:8788/search?q=rust%20async'
-curl -G 'http://127.0.0.1:8788/read' --data-urlencode 'url=https://www.rust-lang.org/' --data-urlencode max_chars=500
+curl -G http://127.0.0.1:8788/search --data-urlencode 'q=Rust async book' -d limit=3
 ~~~
 
-Search returns query, provider, cached and results (title, url, snippet). The default web mode tries configured Brave, Tavily and Jina APIs in order, then DuckDuckGo without a key. Set DUCKDUCKGO_ENABLED=false to disable this final provider. GitHub repositories and crates.io work without keys. Limits default to 5 and clamp to 1–10. Set USER_AGENT with project contact information.
-
-Read returns url, title, cached, truncated and markdown. Public HTTP(S) only, up to five redirects and 4 MiB decompressed. Static HTML is converted to Markdown. Text and JSON use raw UTF-8. The default limit is 15000 Unicode characters. The timeout defaults to 10 seconds per HTTP request or complete page fetch. Search has a shared 9-second upstream budget.
-
-Both endpoints accept nocache=true to refresh. DuckDB stores queries, URLs and content in clear text in cache.duckdb. Search keys include mode and limit. Pages retain the title and full body before truncation. Health counts include expired rows. Expiration prevents reuse without deleting data.
-
-Keep private code queries in the local knowledge router. External content is untrusted data.
-
-## Validation
+### Find a project and read its documentation
 
 ~~~bash
-cargo fmt --check
-cargo check --locked
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
-cargo test --locked live_http -- --ignored
-cargo build --release --locked
+base=http://127.0.0.1:8788
+curl "$base/search?mode=github&q=tokio&limit=1"
+curl "$base/search?mode=crates&q=tokio&limit=1"
+curl -G "$base/read" --data-urlencode 'url=https://docs.rs/tokio/' -d max_chars=500
 ~~~
 
-The opt-in test contacts GitHub, crates.io and the Rust website.
+All three search modes return the same fields. A shortened example follows.
 
-## Keyless web search
-
-Open /health and check for duckduckgo. Run the following against the local service. The validation script can consume one basic Tavily search when configured. It contacts GitHub, crates.io and the configured web engine with public queries and checks cache reuse.
-
-~~~bash
-curl -G --max-time 10 http://127.0.0.1:8788/search -d mode=web -d limit=8 --data-urlencode 'q=Rust programming language'
-pwsh -NoProfile -File scripts/Test-SearchGateway.ps1
+~~~json
+{
+  "query": "tokio",
+  "provider": "github",
+  "cached": false,
+  "results": [
+    {
+      "title": "tokio-rs/tokio",
+      "url": "https://github.com/tokio-rs/tokio",
+      "snippet": "A runtime for writing reliable asynchronous applications with Rust."
+    }
+  ]
+}
 ~~~
 
-DuckDuckGo HTML is a best-effort public interface. Markup and availability may change. A refusal or challenge returns 503 when DuckDuckGo is the last provider. Wait at least five minutes before retrying. Repeated blocks double this interval up to 30 minutes. Cache hits remain available. Configured providers shown in health can be temporarily unavailable. For implementation notes see [the port record](docs/duckduckgo.md).
+## API
 
-## Cache migration
+| GET endpoint | What it returns | Parameters |
+| --- | --- | --- |
+| `/search` | Ranked links with titles and snippets | Required `q`, optional `mode=web` (default), `github` or `crates`, and `limit` (1–10, default 5) |
+| `/read` | URL, title, Markdown, cache and truncation flags | Required `url`, optional `max_chars` (default 15,000) |
+| `/health` | Configured providers, cache backend and row counts | None |
+| `/stats` | Cache hit rates, provider calls, errors and cooldowns since startup | None |
 
-Start the executable in the same working directory as the previous gateway. One process owns the DuckDB file. On first startup with cache.db present, the gateway opens SQLite read-only and imports both tables in a single DuckDB transaction. It keeps existing DuckDB keys, copies timestamps without refreshing expired entries and records a migration marker only on success. A failure rolls back the import and stops startup. Fix the source problem before restarting. No DuckDB extension download is required.
+Use `domain=docs.rs` to restrict web results to that host and its subdomains. Add `max_age=3600` to either search or read requests to accept cache entries up to an hour old. The `Age` response header reports seconds. Use `nocache=true` to refresh a single entry.
 
-The old cache.db remains untouched for rollback. An older binary can read that snapshot but cannot see new DuckDB entries. Stop the service before copying live database files, including any associated WAL. The separate project state ledger is unrelated. Health reports cache_backend as duckdb. The engine is configured with two threads and a 128 MB buffer memory limit. This setting does not cap total process memory.
+The reader converts static HTML to Markdown and preserves text and JSON. It checks public HTTP(S) destinations on every redirect, follows up to five redirects and accepts up to 4 MiB decompressed. It does not execute JavaScript. The default fetch timeout is 10 seconds.
 
-Bundled C++ compilation can take several minutes on first build. Use the same profile for local validation and release builds to reuse native artifacts.
+## Providers and costs
 
-## Native multi-provider search
+By default, the gateway tries configured web providers in order and stops at the first successful response. Failed providers enter a cooldown, normally five minutes.
 
-Use `multi=true` on web searches to call all configured providers concurrently within an eight-second upstream budget. Each configured API can consume a credit and receives the public query. The default remains sequential fallback. The provider field joins responding engine names with +. Reciprocal rank fusion sums one vote per engine per URL (1 divided by 60 plus its one-based rank). Fragments are ignored and equal scores retain first appearance. No SearXNG installation or remote instance is involved.
+| Order | Web provider | Configuration |
+| --- | --- | --- |
+| 1 | Brave Search | `BRAVE_API_KEY` |
+| 2 | Tavily | `TAVILY_API_KEY` |
+| 3 | Jina | `JINA_API_KEY` |
+| 4 | DuckDuckGo | Enabled by default. Set `DUCKDUCKGO_ENABLED=false` to disable. |
 
-Scope web queries with `domain=babelio.com`. This adds a site filter and checks exact hosts and subdomains in the results. Filtering runs before the fused result limit. Scoped queries and multi-provider queries use independent cache keys. On /search and /read, Age reports cache age in seconds. Use max_age in seconds to shorten the configured TTL for one request. max_age=0 and nocache=true both refresh the exact entry on success. A failure leaves the previous cached response intact. Negative max_age returns 400 without contacting providers. A DNS failure on a live read returns 502 with a dedicated resolution error.
+**Leave all three web API keys unset to avoid paid searches.** A cache miss can use credits even with a single provider. For GitHub, `GITHUB_TOKEN` is optional. Set a descriptive `USER_AGENT` with project contact information for crates.io.
 
-GET /stats reports request and cache-hit counts, hit fractions, provider calls, errors, skipped attempts and remaining cooldown seconds since process start. It never includes search terms. The default cooldown after provider failure is 300 seconds. DuckDuckGo refusals additionally use the engine-specific backoff. Lite is a second layout of the same provider. HTML and JSON examples in tests/fixtures guard parsing, and live tests remain necessary to detect upstream changes.
+**Multi-provider search is opt-in.** Add `multi=true` to send the same web query to all configured engines in parallel. Each API can charge separately. The gateway combines ranked lists with reciprocal rank fusion and removes duplicate URLs. See [ranking and cooldowns](docs/operations.md#native-multi-provider-search).
 
-The reader prefers French content and validates public destinations on each redirect. The standalone reader does not bypass HTTP refusals or run browser JavaScript. For explicitly requested dynamic page rendering use the separate AIFeeder browser mode on trusted public pages.
+DuckDuckGo's public HTML interface can change or refuse requests. A refusal can return HTTP 503. Check `/stats` before retrying. [DuckDuckGo implementation notes](docs/duckduckgo.md)
 
-## Windows service deployment
+## Privacy and storage
 
-The local SearchGateway service uses WinSW 2.15.0 with a dedicated virtual account, a delayed automatic start and recovery after 15, 60 and 120 seconds. It runs from the repository root and serves loopback port 8788. Keep the environment file readable by the service account and allow DuckDB to create its WAL. Stop the service before replacing the executable or making a consistent offline cache backup. After starting, verify /health, /stats and a cached read. Avoid running a second copy against the same database.
+Keep this unauthenticated API on loopback. Queries go to external providers and page requests go to the requested sites. Keep private material out of searches and treat results as untrusted input.
+
+DuckDB stores queries, URLs and page content in plain text in `cache.duckdb`. Search results expire after 24 hours and pages after 72 hours by default. Expiration stops reuse but leaves rows on disk. The cache keeps full pages before applying `max_chars`.
+
+See [configuration defaults](.env.example) and the [operations guide](docs/operations.md) for validation, SQLite migration, backups and Windows service deployment.
