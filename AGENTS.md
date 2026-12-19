@@ -103,6 +103,7 @@ Run the §2 loop (bootstrap → log → sync → re-bootstrap on error). A featu
 *(schema contracts, product invariants, domain rules…)*
 
 ### Pitfalls & lessons (dated format)
+- **[2026-12-19] Local configuration** — Quote USER_AGENT values containing spaces in dotenv files. Avoid printing dotenv parse errors because they can include the source line.
 - **[YYYY-MM-DD] context** — rule kept. *(Lessons live HERE, never in the common block: it is overwritten on every sync.)*
 
 ### References

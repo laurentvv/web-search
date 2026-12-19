@@ -31,6 +31,8 @@ pub enum Error {
     Invalid(&'static str),
     #[error("no provider configured for this mode")]
     Missing,
+    #[error("DuckDuckGo refused the request or is cooling down")]
+    Blocked,
     #[error("upstream request failed")]
     Remote,
     #[error("upstream HTTP {0}")]
@@ -63,7 +65,7 @@ impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let code = match self {
             Self::Invalid(_) => 400,
-            Self::Missing => 503,
+            Self::Missing | Self::Blocked => 503,
             Self::Timeout => 504,
             Self::Size => 413,
             Self::Format => 415,

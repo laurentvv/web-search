@@ -10,7 +10,7 @@ impl SearchProvider for Provider {
             .0
             .post("https://api.tavily.com/search")
             .bearer_auth(&self.1)
-            .json(&serde_json::json!({"query":q,"max_results":limit}));
+            .json(&serde_json::json!({"query":q,"max_results":limit,"search_depth":"basic"}));
         fetch(r, "/results", limit, |v| {
             Some(SearchResult {
                 title: v["title"].as_str()?.into(),

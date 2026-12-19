@@ -18,6 +18,9 @@ impl Routes {
         if let Some(k) = key("JINA_API_KEY") {
             web.push(Box::new(jina::Provider(c.clone(), k)))
         }
+        if key("DUCKDUCKGO_ENABLED").as_deref() != Some("false") {
+            web.push(Box::new(duckduckgo::Provider::new(c.clone())));
+        }
         Self {
             web,
             github: vec![Box::new(github::Provider(c.clone(), key("GITHUB_TOKEN")))],
@@ -43,8 +46,14 @@ impl Routes {
 }
 pub async fn fallback(chain: &Chain, q: String, limit: usize) -> Result<Search> {
     let mut last = Error::Missing;
-    for p in chain {
-        match p.search(&q, limit).await {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(9);
+    for (i, p) in chain.iter().enumerate() {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let budget = remaining / (chain.len() - i) as u32;
+        match tokio::time::timeout(budget, p.search(&q, limit))
+            .await
+            .unwrap_or(Err(Error::Timeout))
+        {
             Ok(results) => {
                 return Ok(Search {
                     query: q,

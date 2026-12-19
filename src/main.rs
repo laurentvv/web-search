@@ -95,7 +95,8 @@ async fn health(State(a): State<Shared>) -> Result<Json<Value>> {
 #[tokio::main]
 async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     if std::path::Path::new(".env").exists() {
-        dotenvy::from_path(".env")?;
+        dotenvy::from_path(".env")
+            .map_err(|_| "Cannot load .env. Quote values containing spaces.")?;
     }
     tracing_subscriber::fmt::init();
     let cfg = Config::load()?;

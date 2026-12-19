@@ -4,6 +4,7 @@ use reqwest::Client;
 use serde_json::Value;
 pub mod brave;
 pub mod crates;
+pub mod duckduckgo;
 pub mod github;
 pub mod jina;
 pub mod tavily;
