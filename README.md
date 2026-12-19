@@ -1,6 +1,6 @@
 # Search Gateway
 
-Build with Rust 1.100.1 and a C compiler for bundled SQLite. Run the standalone executable from a writable directory. No Docker or external database required.
+Build with Rust 1.100.1 and native build tools (C compiler and CMake for bundled SQLite and the TLS backend). Run the standalone executable from a writable directory. No Docker or external database required.
 
 ~~~bash
 cp .env.example .env  # first setup only

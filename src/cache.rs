@@ -3,7 +3,12 @@ use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, Mutex};
 pub fn hash(s: &str) -> String {
-    format!("{:x}", Sha256::digest(s))
+    use std::fmt::Write;
+    let mut key = String::with_capacity(64);
+    for byte in Sha256::digest(s) {
+        write!(key, "{byte:02x}").expect("writing to a String is infallible");
+    }
+    key
 }
 #[derive(Clone)]
 pub struct Cache(Arc<Mutex<Connection>>);
@@ -78,4 +83,12 @@ async fn cache_ttl() -> Result<()> {
     assert!(c.page("k".into(), 60).await?.is_none());
     assert!(c.search("s".into(), 60).await?.is_none());
     Ok(())
+}
+
+#[test]
+fn persisted_key_format() {
+    assert_eq!(
+        hash("hello world"),
+        "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"
+    );
 }

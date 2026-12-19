@@ -1,6 +1,6 @@
 # DuckDuckGo port
 
-Source reference is websearch-py at 94b585bbc4a52d651e6d8b6fe94cd6d04235b6ef. See [DuckDuckGo non-JavaScript search](https://duckduckgo.com/duckduckgo-help-pages/features/non-javascript) and [scraper 0.24.0](https://docs.rs/scraper/0.24.0/scraper/).
+Source reference is websearch-py at 94b585bbc4a52d651e6d8b6fe94cd6d04235b6ef. See [DuckDuckGo non-JavaScript search](https://duckduckgo.com/duckduckgo-help-pages/features/non-javascript) and [scraper 0.29.0](https://docs.rs/scraper/0.29.0/scraper/).
 
 | Python behavior | Rust implementation and tests |
 |---|---|

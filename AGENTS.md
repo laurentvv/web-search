@@ -100,6 +100,7 @@ Run the §2 loop (bootstrap → log → sync → re-bootstrap on error). A featu
 ```
 
 ### Business invariants (never break)
+- Keep Rust and all direct crates on their latest stable releases. Check rustup check, cargo info for each dependency and cargo update --dry-run --verbose before release. Validate major upgrades locally, document constraints, then commit the tested lockfile and exact toolchain pin.
 *(schema contracts, product invariants, domain rules…)*
 
 ### Pitfalls & lessons (dated format)

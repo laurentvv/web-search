@@ -121,7 +121,7 @@ fn clean(s: &str) -> Result<(String, String)> {
             "script", "style", "nav", "footer", "noscript", "aside", "form",
         ])
         .build()
-        .convert(&body.inner_html())
+        .convert(body.inner_html())
         .map_err(|_| Error::Remote)?;
     let mut out = String::new();
     for line in md.trim().lines() {
