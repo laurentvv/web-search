@@ -282,3 +282,11 @@ fn scoped_domains() {
         assert!(domain(bad).is_err());
     }
 }
+
+#[test]
+fn no_fanout_or_refresh_by_default() {
+    let params: SearchParams = serde_json::from_value(json!({"q":"example"})).unwrap();
+    assert!(!params.multi);
+    assert!(!params.nocache);
+    assert!(params.max_age.is_none());
+}

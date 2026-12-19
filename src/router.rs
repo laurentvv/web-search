@@ -221,3 +221,31 @@ async fn fallback_429() {
     assert_eq!(report["providers"]["first"]["skipped"], 1);
     assert_eq!(report["providers"]["second"]["calls"], 2);
 }
+
+#[tokio::test]
+async fn first_success_never_calls_another_engine() {
+    struct Engine(&'static str);
+    #[async_trait::async_trait]
+    impl SearchProvider for Engine {
+        fn name(&self) -> &'static str {
+            self.0
+        }
+        async fn search(&self, _: &str, _: usize) -> Result<Vec<SearchResult>> {
+            assert_eq!(self.0, "first");
+            Ok(vec![SearchResult {
+                title: "result".into(),
+                url: "https://example.org".into(),
+                snippet: String::new(),
+            }])
+        }
+    }
+    let chain: Chain = vec![Box::new(Engine("first")), Box::new(Engine("second"))];
+    let metrics = Metrics::default();
+    let result = fallback(&chain, "query".into(), 5, &metrics, Duration::from_secs(60))
+        .await
+        .unwrap();
+    assert_eq!(result.provider, "first");
+    let report = metrics.report(vec!["first", "second"]);
+    assert_eq!(report["providers"]["first"]["calls"], 1);
+    assert_eq!(report["providers"]["second"]["calls"], 0);
+}
