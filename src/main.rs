@@ -72,12 +72,24 @@ fn domain(value: &str) -> Result<String> {
     }
     Ok(host)
 }
+fn host_matches(host: &str, domain: &str) -> bool {
+    let host = host.trim_end_matches('.');
+    host == domain
+        || host
+            .strip_suffix(domain)
+            .is_some_and(|prefix| prefix.ends_with('.'))
+}
 fn matches_domain(url: &str, d: &str) -> bool {
     reqwest::Url::parse(url).is_ok_and(|u| {
-        matches!(u.scheme(), "http" | "https")
-            && u.host_str()
-                .is_some_and(|h| h == d || h.ends_with(&format!(".{d}")))
+        matches!(u.scheme(), "http" | "https") && u.host_str().is_some_and(|h| host_matches(h, d))
     })
+}
+fn effective_ttl(requested: Option<i64>, configured: i64) -> Result<i64> {
+    match requested {
+        Some(age) if age < 0 => Err(Error::Invalid("max_age must be non-negative")),
+        Some(age) => Ok(age.min(configured)),
+        None => Ok(configured),
+    }
 }
 async fn stats(State(a): State<Shared>) -> Json<Value> {
     Json(a.metrics.report(a.routes.names()))
@@ -104,7 +116,7 @@ async fn search(State(a): State<Shared>, Query(p): Query<SearchParams>) -> Resul
     } else {
         hash(&format!("{mode}:{limit}:{q}"))
     };
-    let ttl = p.max_age.unwrap_or(a.cfg.search).clamp(0, a.cfg.search);
+    let ttl = effective_ttl(p.max_age, a.cfg.search)?;
     if !p.nocache
         && ttl > 0
         && let Some((mut s, stamp)) = a.db.search(k.clone(), ttl).await?
@@ -119,11 +131,21 @@ async fn search(State(a): State<Shared>, Query(p): Query<SearchParams>) -> Resul
         .map_or_else(|| q.clone(), |d| format!("site:{d} {q}"));
     let cooldown = Duration::from_secs(a.cfg.cooldown);
     let mut s = if p.multi {
-        router::multi(chain, remote, limit, &a.metrics, cooldown).await?
+        router::multi(
+            chain,
+            remote,
+            limit,
+            &a.metrics,
+            cooldown,
+            domain.as_deref(),
+        )
+        .await?
     } else {
         router::fallback(chain, remote, limit, &a.metrics, cooldown).await?
     };
-    if let Some(d) = domain {
+    if !p.multi
+        && let Some(d) = domain
+    {
         s.results.retain(|row| matches_domain(&row.url, &d));
     }
     s.query = q;
@@ -132,7 +154,7 @@ async fn search(State(a): State<Shared>, Query(p): Query<SearchParams>) -> Resul
 async fn read(State(a): State<Shared>, Query(p): Query<ReadParams>) -> Result<Timed<Read>> {
     let url = reqwest::Url::parse(&p.url).map_err(|_| Error::Invalid("url"))?;
     let k = hash(url.as_str());
-    let ttl = p.max_age.unwrap_or(a.cfg.read).clamp(0, a.cfg.read);
+    let ttl = effective_ttl(p.max_age, a.cfg.read)?;
     let hit = if p.nocache || ttl == 0 {
         None
     } else {
@@ -289,4 +311,12 @@ fn no_fanout_or_refresh_by_default() {
     assert!(!params.multi);
     assert!(!params.nocache);
     assert!(params.max_age.is_none());
+}
+
+#[test]
+fn freshness_never_turns_a_negative_age_into_a_refresh() {
+    assert!(effective_ttl(Some(-1), 60).is_err());
+    assert_eq!(effective_ttl(Some(0), 60).unwrap(), 0);
+    assert_eq!(effective_ttl(Some(90), 60).unwrap(), 60);
+    assert_eq!(effective_ttl(None, 60).unwrap(), 60);
 }

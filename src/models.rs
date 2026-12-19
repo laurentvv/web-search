@@ -37,6 +37,8 @@ pub enum Error {
     Blocked,
     #[error("upstream request failed")]
     Remote,
+    #[error("upstream hostname resolution failed")]
+    Dns,
     #[error("upstream HTTP {0}")]
     Status(StatusCode),
     #[error("timeout")]
@@ -75,7 +77,7 @@ impl IntoResponse for Error {
             Self::Timeout => 504,
             Self::Size => 413,
             Self::Format => 415,
-            Self::Remote | Self::Status(_) => 502,
+            Self::Dns | Self::Remote | Self::Status(_) => 502,
             _ => 500,
         };
         (

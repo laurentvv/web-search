@@ -100,6 +100,7 @@ pub async fn multi(
     limit: usize,
     metrics: &Metrics,
     cooldown: Duration,
+    domain: Option<&str>,
 ) -> Result<Search> {
     let replies = futures_util::future::join_all(chain.iter().map(|p| {
         request(
@@ -131,12 +132,12 @@ pub async fn multi(
         query: q,
         provider: names.join("+"),
         cached: false,
-        results: fuse(lists, limit),
+        results: fuse(lists, limit, domain),
     })
 }
 
 // Reciprocal rank fusion. Each engine votes at most once per canonical URL.
-fn fuse(lists: Vec<Vec<SearchResult>>, limit: usize) -> Vec<SearchResult> {
+fn fuse(lists: Vec<Vec<SearchResult>>, limit: usize, domain: Option<&str>) -> Vec<SearchResult> {
     use std::collections::{HashMap, HashSet};
     let mut index: HashMap<String, usize> = HashMap::new();
     let mut scores: Vec<(f64, SearchResult)> = Vec::new();
@@ -147,6 +148,9 @@ fn fuse(lists: Vec<Vec<SearchResult>>, limit: usize) -> Vec<SearchResult> {
                 continue;
             };
             if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+                continue;
+            }
+            if domain.is_some_and(|d| !crate::host_matches(url.host_str().unwrap_or_default(), d)) {
                 continue;
             }
             url.set_fragment(None);
@@ -183,6 +187,7 @@ fn consensus_beats_a_single_engine() {
             vec![row("b"), row("c")],
         ],
         3,
+        None,
     );
     assert_eq!(rows.len(), 3);
     assert_eq!(rows[0].url, "https://example.org/b");
@@ -248,4 +253,22 @@ async fn first_success_never_calls_another_engine() {
     let report = metrics.report(vec!["first", "second"]);
     assert_eq!(report["providers"]["first"]["calls"], 1);
     assert_eq!(report["providers"]["second"]["calls"], 0);
+}
+
+#[test]
+fn off_domain_consensus_cannot_displace_a_scoped_result() {
+    let row = |url: &str| SearchResult {
+        title: String::new(),
+        snippet: String::new(),
+        url: url.into(),
+    };
+    let lists = vec![
+        vec![row("https://off.example/")],
+        vec![
+            row("https://off.example/"),
+            row("https://www.keep.example/"),
+        ],
+    ];
+    let rows = fuse(lists, 1, Some("keep.example"));
+    assert_eq!(rows[0].url, "https://www.keep.example/");
 }

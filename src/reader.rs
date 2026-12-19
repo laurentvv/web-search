@@ -39,9 +39,12 @@ pub async fn fetch(mut url: Url) -> Result<(String, String)> {
         let port = url.port_or_known_default().ok_or(Error::Invalid("port"))?;
         let addresses: Vec<_> = tokio::net::lookup_host((host, port))
             .await
-            .map_err(|_| Error::Remote)?
+            .map_err(|_| Error::Dns)?
             .collect();
-        if addresses.is_empty() || addresses.iter().any(|a| !public(a.ip())) {
+        if addresses.is_empty() {
+            return Err(Error::Dns);
+        }
+        if addresses.iter().any(|a| !public(a.ip())) {
             return Err(Error::Invalid("public addresses only"));
         }
         let mut r = reqwest::Client::builder()
