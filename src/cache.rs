@@ -57,16 +57,16 @@ CREATE TABLE IF NOT EXISTS read_cache(url_hash TEXT PRIMARY KEY,url TEXT,markdow
         tokio::task::spawn_blocking(move || f(&db.lock().unwrap_or_else(|e| e.into_inner())))
             .await?
     }
-    pub async fn search(&self, k: String, ttl: i64) -> Result<Option<Search>> {
+    pub async fn search(&self, k: String, ttl: i64) -> Result<Option<(Search, i64)>> {
         self.run(move |db| {
-            let json: Option<String> = db
+            let json: Option<(String,i64)> = db
                 .query_row(
-                    "SELECT response_json FROM search_cache WHERE query_hash=? AND created_at>?",
+                    "SELECT response_json,created_at FROM search_cache WHERE query_hash=? AND created_at>?",
                     params![k, now() - ttl],
-                    |r| r.get(0),
+                    |r|Ok((r.get(0)?,r.get(1)?)),
                 )
                 .optional()?;
-            Ok(json.map(|s| serde_json::from_str(&s)).transpose()?)
+            json.map(|(s,t)| Ok((serde_json::from_str(&s)?,t))).transpose()
         })
         .await
     }
@@ -80,13 +80,13 @@ CREATE TABLE IF NOT EXISTS read_cache(url_hash TEXT PRIMARY KEY,url TEXT,markdow
         })
         .await
     }
-    pub async fn page(&self, k: String, ttl: i64) -> Result<Option<(String, String)>> {
+    pub async fn page(&self, k: String, ttl: i64) -> Result<Option<(String, String, i64)>> {
         self.run(move |db| {
             Ok(db
                 .query_row(
-                    "SELECT title,markdown FROM read_cache WHERE url_hash=? AND created_at>?",
+                    "SELECT title,markdown,created_at FROM read_cache WHERE url_hash=? AND created_at>?",
                     params![k, now() - ttl],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?,r.get(2)?)),
                 )
                 .optional()?)
         })
@@ -141,7 +141,7 @@ fn persisted_key_format() {
     );
 }
 
-fn now() -> i64 {
+pub fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()

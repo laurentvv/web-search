@@ -2,12 +2,7 @@ use super::*;
 
 #[test]
 fn duckduckgo_html_parsing() {
-    let page = r#"
- <div class="result result--ad"><a class="result__a" href="https://ads.example/">AD</a></div>
- <div class="result"><a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2Fa%3Fx%3D1%26y%3D2">Édition <b>libre</b></a><span class="result__snippet">A &amp; B</span></div>
- <div class="result"><a class="result__a" href="https://example.org/a?x=1&amp;y=2#dup">dup</a></div>
- <div class="result"><a class="result__a" href="javascript:void()">invalid</a></div>
- <div class="result"><a class="result__a" href="https://example.net">next</a></div>"#;
+    let page = include_str!("../../../tests/fixtures/duckduckgo.html");
     let rows = parse(page, 8).unwrap();
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].url, "https://example.org/a?x=1&y=2");
@@ -18,12 +13,7 @@ fn duckduckgo_html_parsing() {
 
 #[test]
 fn duckduckgo_lite_skips_advertisements() {
-    let s = r#"<table>
- <tr><td><a href="//duckduckgo.com/y.js?ad_domain=ads.example" class="result-link">Ad</a></td></tr>
- <tr><td class="result-snippet">Sponsored</td></tr>
- <tr class="sponsored"><td><a href="https://ad.example" class="result-link">AD</a></td></tr>
- <tr><td><a href="https://example.org" class="result-link">OK</a></td></tr>
- <tr><td class="result-snippet">Real</td></tr></table>"#;
+    let s = include_str!("../../../tests/fixtures/duckduckgo-lite.html");
     let rows = parse(s, 5).unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].snippet, "Real");

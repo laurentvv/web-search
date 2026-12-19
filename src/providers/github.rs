@@ -17,13 +17,23 @@ impl SearchProvider for Provider {
                 r
             }
         };
-        fetch(r, "/items", limit, |v| {
-            Some(SearchResult {
-                title: v["full_name"].as_str()?.into(),
-                url: v["html_url"].as_str()?.into(),
-                snippet: field(v, "description"),
-            })
-        })
-        .await
+        fetch(r, PATH, limit, parse).await
     }
+}
+const PATH: &str = "/items";
+fn parse(v: &Value) -> Option<SearchResult> {
+    Some(SearchResult {
+        title: v["full_name"].as_str()?.into(),
+        url: v["html_url"].as_str()?.into(),
+        snippet: field(v, "description"),
+    })
+}
+#[test]
+fn response_fixture() {
+    let body: Value =
+        serde_json::from_str(include_str!("../../tests/fixtures/github.json")).unwrap();
+    let item = parse(&body.pointer(PATH).unwrap()[0]).unwrap();
+    assert_eq!(item.title, "Example");
+    assert_eq!(item.snippet, "Text");
+    assert!(item.url.starts_with("https://"));
 }

@@ -14,13 +14,22 @@ impl SearchProvider for Provider {
                 .bearer_auth(&self.1)
                 .header("Accept", "application/json")
         };
-        fetch(r, "/data", limit, |v| {
-            Some(SearchResult {
-                title: v["title"].as_str()?.into(),
-                url: v["url"].as_str()?.into(),
-                snippet: field(v, "description"),
-            })
-        })
-        .await
+        fetch(r, PATH, limit, parse).await
     }
+}
+const PATH: &str = "/data";
+fn parse(v: &Value) -> Option<SearchResult> {
+    Some(SearchResult {
+        title: v["title"].as_str()?.into(),
+        url: v["url"].as_str()?.into(),
+        snippet: field(v, "description"),
+    })
+}
+#[test]
+fn response_fixture() {
+    let body: Value = serde_json::from_str(include_str!("../../tests/fixtures/jina.json")).unwrap();
+    let item = parse(&body.pointer(PATH).unwrap()[0]).unwrap();
+    assert_eq!(item.title, "Example");
+    assert_eq!(item.snippet, "Text");
+    assert!(item.url.starts_with("https://"));
 }

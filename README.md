@@ -56,3 +56,13 @@ Start the executable in the same working directory as the previous gateway. One 
 The old cache.db remains untouched for rollback. An older binary can read that snapshot but cannot see new DuckDB entries. Stop the service before copying live database files, including any associated WAL. The separate project state ledger is unrelated. Health reports cache_backend as duckdb. The engine is configured with two threads and a 128 MB buffer memory limit. This setting does not cap total process memory.
 
 Bundled C++ compilation can take several minutes on first build. Use the same profile for local validation and release builds to reuse native artifacts.
+
+## Native multi-provider search
+
+Use `multi=true` on web searches to call all configured providers concurrently within an eight-second upstream budget. Each configured API can consume a credit and receives the public query. The default remains sequential fallback. The provider field joins responding engine names with +. Reciprocal rank fusion sums one vote per engine per URL (1 divided by 60 plus its one-based rank). Fragments are ignored and equal scores retain first appearance. No SearXNG installation or remote instance is involved.
+
+Scope web queries with `domain=babelio.com`. This adds a site filter and checks exact hosts and subdomains in the results. Scoped queries and multi-provider queries use independent cache keys. On /search and /read, Age reports cache age in seconds. Use max_age in seconds to shorten the configured TTL for one request. max_age=0 and nocache=true both refresh the exact entry on success. A failure leaves the previous cached response intact.
+
+GET /stats reports request and cache-hit counts, hit fractions, provider calls, errors, skipped attempts and remaining cooldown seconds since process start. It never includes search terms. The default cooldown after provider failure is 300 seconds. DuckDuckGo refusals additionally use the engine-specific backoff. Lite is a second layout of the same provider. HTML and JSON examples in tests/fixtures guard parsing, and live tests remain necessary to detect upstream changes.
+
+The reader prefers French content and validates public destinations on each redirect. The standalone reader does not bypass HTTP refusals or run browser JavaScript. For explicitly requested dynamic page rendering use the separate AIFeeder browser mode on trusted public pages.

@@ -1,5 +1,6 @@
 mod cache;
 mod config;
+mod metrics;
 mod models;
 mod providers;
 mod reader;
@@ -16,6 +17,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 struct App {
+    metrics: metrics::Metrics,
     db: Cache,
     cfg: Config,
     routes: router::Routes,
@@ -26,8 +28,12 @@ struct SearchParams {
     q: String,
     limit: Option<usize>,
     mode: Option<String>,
+    domain: Option<String>,
+    #[serde(default)]
+    multi: bool,
     #[serde(default)]
     nocache: bool,
+    max_age: Option<i64>,
 }
 #[derive(Deserialize)]
 struct ReadParams {
@@ -35,8 +41,49 @@ struct ReadParams {
     max_chars: Option<usize>,
     #[serde(default)]
     nocache: bool,
+    max_age: Option<i64>,
 }
-async fn search(State(a): State<Shared>, Query(p): Query<SearchParams>) -> Result<Json<Search>> {
+type Timed<T> = ([(axum::http::HeaderName, String); 1], Json<T>);
+fn timed<T>(data: T, stamp: i64) -> Timed<T> {
+    (
+        [(
+            axum::http::header::AGE,
+            (cache::now() - stamp).max(0).to_string(),
+        )],
+        Json(data),
+    )
+}
+fn domain(value: &str) -> Result<String> {
+    let host = value.trim().trim_end_matches('.').to_ascii_lowercase();
+    if host.len() > 253
+        || !host.contains('.')
+        || host.split('.').any(|label| {
+            label.is_empty()
+                || label.len() > 63
+                || label.starts_with('-')
+                || label.ends_with('-')
+                || !label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+        || host.parse::<std::net::IpAddr>().is_ok()
+    {
+        return Err(Error::Invalid("domain must be a DNS hostname"));
+    }
+    Ok(host)
+}
+fn matches_domain(url: &str, d: &str) -> bool {
+    reqwest::Url::parse(url).is_ok_and(|u| {
+        matches!(u.scheme(), "http" | "https")
+            && u.host_str()
+                .is_some_and(|h| h == d || h.ends_with(&format!(".{d}")))
+    })
+}
+async fn stats(State(a): State<Shared>) -> Json<Value> {
+    Json(a.metrics.report(a.routes.names()))
+}
+
+async fn search(State(a): State<Shared>, Query(p): Query<SearchParams>) -> Result<Timed<Search>> {
     let q = p.q.trim().to_owned();
     if q.is_empty() {
         return Err(Error::Invalid("q"));
@@ -44,41 +91,75 @@ async fn search(State(a): State<Shared>, Query(p): Query<SearchParams>) -> Resul
     let limit = p.limit.unwrap_or(5).clamp(1, 10);
     let mode = p.mode.unwrap_or_else(|| "web".into());
     let chain = a.routes.select(&mode)?;
-    let k = hash(&format!("{mode}:{limit}:{q}"));
+    let domain = p.domain.as_deref().map(domain).transpose()?;
+    if mode != "web" && (p.multi || domain.is_some()) {
+        return Err(Error::Invalid("domain and multi require mode=web"));
+    }
+    let k = if domain.is_some() || p.multi {
+        hash(&format!(
+            "scoped:{}:{}:{limit}:{q}",
+            p.multi,
+            domain.as_deref().unwrap_or_default()
+        ))
+    } else {
+        hash(&format!("{mode}:{limit}:{q}"))
+    };
+    let ttl = p.max_age.unwrap_or(a.cfg.search).clamp(0, a.cfg.search);
     if !p.nocache
-        && let Some(mut s) = a.db.search(k.clone(), a.cfg.search).await?
+        && ttl > 0
+        && let Some((mut s, stamp)) = a.db.search(k.clone(), ttl).await?
     {
         s.cached = true;
-        return Ok(Json(s));
+        a.metrics.cache("search", true);
+        return Ok(timed(s, stamp));
     }
-    let s = router::fallback(chain, q, limit).await?;
-    Ok(Json(a.db.save(k, mode, s).await?))
+    a.metrics.cache("search", false);
+    let remote = domain
+        .as_ref()
+        .map_or_else(|| q.clone(), |d| format!("site:{d} {q}"));
+    let cooldown = Duration::from_secs(a.cfg.cooldown);
+    let mut s = if p.multi {
+        router::multi(chain, remote, limit, &a.metrics, cooldown).await?
+    } else {
+        router::fallback(chain, remote, limit, &a.metrics, cooldown).await?
+    };
+    if let Some(d) = domain {
+        s.results.retain(|row| matches_domain(&row.url, &d));
+    }
+    s.query = q;
+    Ok(timed(a.db.save(k, mode, s).await?, cache::now()))
 }
-async fn read(State(a): State<Shared>, Query(p): Query<ReadParams>) -> Result<Json<Read>> {
+async fn read(State(a): State<Shared>, Query(p): Query<ReadParams>) -> Result<Timed<Read>> {
     let url = reqwest::Url::parse(&p.url).map_err(|_| Error::Invalid("url"))?;
     let k = hash(url.as_str());
-    let hit = if p.nocache {
+    let ttl = p.max_age.unwrap_or(a.cfg.read).clamp(0, a.cfg.read);
+    let hit = if p.nocache || ttl == 0 {
         None
     } else {
-        a.db.page(k.clone(), a.cfg.read).await?
+        a.db.page(k.clone(), ttl).await?
     };
     let cached = hit.is_some();
-    let (title, mut markdown) = if let Some(page) = hit {
+    a.metrics.cache("read", cached);
+    let (title, mut markdown, stamp) = if let Some(page) = hit {
         page
     } else {
         let page = tokio::time::timeout(Duration::from_secs(a.cfg.timeout), reader::fetch(url))
             .await
             .map_err(|_| Error::Timeout)??;
-        a.db.store(k, p.url.clone(), page).await?
+        let (title, md) = a.db.store(k, p.url.clone(), page).await?;
+        (title, md, cache::now())
     };
     let truncated = reader::truncate(&mut markdown, p.max_chars.unwrap_or(15000));
-    Ok(Json(Read {
-        url: p.url,
-        title,
-        markdown,
-        cached,
-        truncated,
-    }))
+    Ok(timed(
+        Read {
+            url: p.url,
+            title,
+            markdown,
+            cached,
+            truncated,
+        },
+        stamp,
+    ))
 }
 async fn health(State(a): State<Shared>) -> Result<Json<Value>> {
     let counts =
@@ -112,12 +193,14 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .build()?;
     let listener = tokio::net::TcpListener::bind((cfg.host.as_str(), cfg.port)).await?;
     let shared = Arc::new(App {
+        metrics: metrics::Metrics::default(),
         db: Cache::persistent("cache.duckdb", "cache.db")?,
         cfg,
         routes: router::Routes::new(client),
     });
     let app = Router::new()
         .route("/health", get(health))
+        .route("/stats", get(stats))
         .route("/search", get(search))
         .route("/read", get(read))
         .with_state(shared);
@@ -136,12 +219,14 @@ async fn live_http() {
         .build()
         .unwrap();
     let shared = Arc::new(App {
+        metrics: metrics::Metrics::default(),
         db: Cache::open(":memory:").unwrap(),
         cfg: Config::load().unwrap(),
         routes: router::Routes::new(client.clone()),
     });
     let app = Router::new()
         .route("/health", get(health))
+        .route("/stats", get(stats))
         .route("/search", get(search))
         .route("/read", get(read))
         .with_state(shared);
@@ -170,4 +255,30 @@ async fn live_http() {
     assert_eq!(responses[3]["truncated"], true);
     assert_eq!(responses[4]["cached"], true);
     assert_eq!(responses[4]["truncated"], false);
+}
+
+#[test]
+fn scoped_domains() {
+    assert_eq!(domain("Babelio.com").unwrap(), "babelio.com");
+    assert!(matches_domain(
+        "https://www.babelio.com/page",
+        "babelio.com"
+    ));
+    assert!(!matches_domain(
+        "https://notbabelio.com/page",
+        "babelio.com"
+    ));
+    assert!(!matches_domain(
+        "https://babelio.com.example.org",
+        "babelio.com"
+    ));
+    for bad in [
+        "localhost",
+        "127.0.0.1",
+        "https://example.org",
+        "a.com OR b.net",
+        "a..com",
+    ] {
+        assert!(domain(bad).is_err());
+    }
 }

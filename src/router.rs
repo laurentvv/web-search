@@ -1,5 +1,7 @@
+use crate::metrics::Metrics;
 use crate::{config::key, models::*, providers::*};
 use reqwest::Client;
+use std::time::Duration;
 type Chain = Vec<Box<dyn SearchProvider>>;
 pub struct Routes {
     web: Chain,
@@ -44,16 +46,39 @@ impl Routes {
         }
     }
 }
-pub async fn fallback(chain: &Chain, q: String, limit: usize) -> Result<Search> {
+async fn request(
+    p: &dyn SearchProvider,
+    q: &str,
+    limit: usize,
+    metrics: &Metrics,
+    cooldown: Duration,
+    budget: Duration,
+) -> Result<Vec<SearchResult>> {
+    if !metrics.begin(p.name()) {
+        return Err(Error::Cooling);
+    }
+    let result = tokio::time::timeout(budget, p.search(q, limit))
+        .await
+        .unwrap_or(Err(Error::Timeout));
+    if let Err(e) = &result {
+        metrics.fail(p.name(), cooldown);
+        tracing::warn!(provider=p.name(),error=%e,"search failed");
+    }
+    result
+}
+pub async fn fallback(
+    chain: &Chain,
+    q: String,
+    limit: usize,
+    metrics: &Metrics,
+    cooldown: Duration,
+) -> Result<Search> {
     let mut last = Error::Missing;
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(9);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(9);
     for (i, p) in chain.iter().enumerate() {
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        let budget = remaining / (chain.len() - i) as u32;
-        match tokio::time::timeout(budget, p.search(&q, limit))
-            .await
-            .unwrap_or(Err(Error::Timeout))
-        {
+        let budget = deadline.saturating_duration_since(tokio::time::Instant::now())
+            / (chain.len() - i) as u32;
+        match request(p.as_ref(), &q, limit, metrics, cooldown, budget).await {
             Ok(results) => {
                 return Ok(Search {
                     query: q,
@@ -62,13 +87,105 @@ pub async fn fallback(chain: &Chain, q: String, limit: usize) -> Result<Search> 
                     cached: false,
                 });
             }
-            Err(e) => {
-                tracing::warn!(provider=p.name(),error=%e,"search failed");
-                last = e
-            }
+            Err(Error::Cooling) if !matches!(last, Error::Missing) => {}
+            Err(e) => last = e,
         }
     }
     Err(last)
+}
+
+pub async fn multi(
+    chain: &Chain,
+    q: String,
+    limit: usize,
+    metrics: &Metrics,
+    cooldown: Duration,
+) -> Result<Search> {
+    let replies = futures_util::future::join_all(chain.iter().map(|p| {
+        request(
+            p.as_ref(),
+            &q,
+            limit,
+            metrics,
+            cooldown,
+            Duration::from_secs(8),
+        )
+    }))
+    .await;
+    let mut names = vec![];
+    let mut lists = vec![];
+    let mut last = Error::Missing;
+    for (p, reply) in chain.iter().zip(replies) {
+        match reply {
+            Ok(rows) => {
+                names.push(p.name());
+                lists.push(rows);
+            }
+            Err(e) => last = e,
+        }
+    }
+    if names.is_empty() {
+        return Err(last);
+    }
+    Ok(Search {
+        query: q,
+        provider: names.join("+"),
+        cached: false,
+        results: fuse(lists, limit),
+    })
+}
+
+// Reciprocal rank fusion. Each engine votes at most once per canonical URL.
+fn fuse(lists: Vec<Vec<SearchResult>>, limit: usize) -> Vec<SearchResult> {
+    use std::collections::{HashMap, HashSet};
+    let mut index: HashMap<String, usize> = HashMap::new();
+    let mut scores: Vec<(f64, SearchResult)> = Vec::new();
+    for list in lists {
+        let mut seen = HashSet::new();
+        for (i, mut row) in list.into_iter().enumerate() {
+            let Ok(mut url) = reqwest::Url::parse(&row.url) else {
+                continue;
+            };
+            if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+                continue;
+            }
+            url.set_fragment(None);
+            let key = url.to_string();
+            if !seen.insert(key.clone()) {
+                continue;
+            }
+            let vote = 1.0 / (61 + i) as f64;
+            if let Some(&j) = index.get(&key) {
+                scores[j].0 += vote;
+                if scores[j].1.snippet.is_empty() {
+                    scores[j].1.snippet = row.snippet
+                }
+            } else {
+                index.insert(key.clone(), scores.len());
+                row.url = key;
+                scores.push((vote, row));
+            }
+        }
+    }
+    scores.sort_by(|a, b| b.0.total_cmp(&a.0));
+    scores.into_iter().take(limit).map(|(_, r)| r).collect()
+}
+#[test]
+fn consensus_beats_a_single_engine() {
+    let row = |s: &str| SearchResult {
+        url: format!("https://example.org/{s}"),
+        title: s.into(),
+        snippet: String::new(),
+    };
+    let rows = fuse(
+        vec![
+            vec![row("a"), row("a"), row("b#fragment")],
+            vec![row("b"), row("c")],
+        ],
+        3,
+    );
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0].url, "https://example.org/b");
 }
 #[tokio::test]
 async fn fallback_429() {
@@ -87,8 +204,20 @@ async fn fallback_429() {
         }
     }
     let chain: Chain = vec![Box::new(Mock("first")), Box::new(Mock("second"))];
+    let metrics = Metrics::default();
     assert_eq!(
-        fallback(&chain, "rust".into(), 5).await.unwrap().provider,
+        fallback(&chain, "rust".into(), 5, &metrics, Duration::from_secs(60))
+            .await
+            .unwrap()
+            .provider,
         "second"
     );
+    let result = fallback(&chain, "rust".into(), 5, &metrics, Duration::from_secs(60))
+        .await
+        .unwrap();
+    assert_eq!(result.provider, "second");
+    let report = metrics.report(vec!["first", "second"]);
+    assert_eq!(report["providers"]["first"]["calls"], 1);
+    assert_eq!(report["providers"]["first"]["skipped"], 1);
+    assert_eq!(report["providers"]["second"]["calls"], 2);
 }

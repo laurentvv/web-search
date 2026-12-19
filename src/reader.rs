@@ -49,6 +49,20 @@ pub async fn fetch(mut url: Url) -> Result<(String, String)> {
             .redirect(reqwest::redirect::Policy::none())
             .resolve_to_addrs(host, &addresses)
             .user_agent("SearchGateway/0.1")
+            .default_headers({
+                let mut headers = header::HeaderMap::new();
+                headers.insert(
+                    header::ACCEPT_LANGUAGE,
+                    header::HeaderValue::from_static("fr-FR,fr;q=0.9,en;q=0.7"),
+                );
+                headers.insert(
+                    header::ACCEPT,
+                    header::HeaderValue::from_static(
+                        "text/html,application/xhtml+xml,text/plain,application/json;q=0.9",
+                    ),
+                );
+                headers
+            })
             .build()?
             .get(url.clone())
             .send()
