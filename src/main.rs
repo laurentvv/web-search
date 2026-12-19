@@ -90,7 +90,9 @@ async fn health(State(a): State<Shared>) -> Result<Json<Value>> {
             )?)
         })
         .await?;
-    Ok(Json(json!({"providers":a.routes.names(),"cache":counts})))
+    Ok(Json(
+        json!({"providers":a.routes.names(),"cache":counts,"cache_backend":"duckdb"}),
+    ))
 }
 #[tokio::main]
 async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -110,7 +112,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .build()?;
     let listener = tokio::net::TcpListener::bind((cfg.host.as_str(), cfg.port)).await?;
     let shared = Arc::new(App {
-        db: Cache::open("cache.db")?,
+        db: Cache::persistent("cache.duckdb", "cache.db")?,
         cfg,
         routes: router::Routes::new(client),
     });

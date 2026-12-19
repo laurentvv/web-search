@@ -17,3 +17,5 @@ scratch/
 /target/
 /cache.db*
 /.env
+
+/cache.duckdb*

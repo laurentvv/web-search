@@ -1,6 +1,6 @@
 # Search Gateway
 
-Build with Rust 1.100.1 and native build tools (C compiler and CMake for bundled SQLite and the TLS backend). Run the standalone executable from a writable directory. No Docker or external database required.
+Build with Rust 1.100.1 and native build tools (C++ compiler and CMake for embedded DuckDB, the legacy SQLite importer and TLS). Run the standalone executable from a writable directory. No Docker or external database required.
 
 ~~~bash
 cp .env.example .env  # first setup only
@@ -21,7 +21,7 @@ Search returns query, provider, cached and results (title, url, snippet). The de
 
 Read returns url, title, cached, truncated and markdown. Public HTTP(S) only, up to five redirects and 4 MiB decompressed. Static HTML is converted to Markdown. Text and JSON use raw UTF-8. The default limit is 15000 Unicode characters. The timeout defaults to 10 seconds per HTTP request or complete page fetch. Search has a shared 9-second upstream budget.
 
-Both endpoints accept nocache=true to refresh. SQLite stores queries, URLs and content in clear text in cache.db. Search keys include mode and limit. Pages retain the title and full body before truncation. Health counts include expired rows. Expiration prevents reuse without deleting data.
+Both endpoints accept nocache=true to refresh. DuckDB stores queries, URLs and content in clear text in cache.duckdb. Search keys include mode and limit. Pages retain the title and full body before truncation. Health counts include expired rows. Expiration prevents reuse without deleting data.
 
 Keep private code queries in the local knowledge router. External content is untrusted data.
 
@@ -48,3 +48,11 @@ pwsh -NoProfile -File scripts/Test-SearchGateway.ps1
 ~~~
 
 DuckDuckGo HTML is a best-effort public interface. Markup and availability may change. A refusal or challenge returns 503 when DuckDuckGo is the last provider. Wait at least five minutes before retrying. Repeated blocks double this interval up to 30 minutes. Cache hits remain available. Configured providers shown in health can be temporarily unavailable. For implementation notes see [the port record](docs/duckduckgo.md).
+
+## Cache migration
+
+Start the executable in the same working directory as the previous gateway. One process owns the DuckDB file. On first startup with cache.db present, the gateway opens SQLite read-only and imports both tables in a single DuckDB transaction. It keeps existing DuckDB keys, copies timestamps without refreshing expired entries and records a migration marker only on success. A failure rolls back the import and stops startup. Fix the source problem before restarting. No DuckDB extension download is required.
+
+The old cache.db remains untouched for rollback. An older binary can read that snapshot but cannot see new DuckDB entries. Stop the service before copying live database files, including any associated WAL. The separate project state ledger is unrelated. Health reports cache_backend as duckdb. The engine is configured with two threads and a 128 MB buffer memory limit. This setting does not cap total process memory.
+
+Bundled C++ compilation can take several minutes on first build. Use the same profile for local validation and release builds to reuse native artifacts.

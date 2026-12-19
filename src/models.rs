@@ -44,7 +44,11 @@ pub enum Error {
     #[error("document exceeds 4 MiB")]
     Size,
     #[error("database error")]
-    Db(#[from] rusqlite::Error),
+    Db(#[from] duckdb::Error),
+    #[error("legacy cache import failed")]
+    Legacy(#[from] rusqlite::Error),
+    #[error("cannot inspect legacy cache path")]
+    LegacyPath,
     #[error("serialization error")]
     Json(#[from] serde_json::Error),
     #[error("worker failed")]
